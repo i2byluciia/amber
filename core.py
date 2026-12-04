@@ -1,51 +1,55 @@
-from memory import (
-    remember_persistent,
-    recall_persistent,
-    set_preference,
-    get_preference
-)
+"""
+El núcleo de AMBER: conversa con su cerebro (IA local) y usa las herramientas.
+
+Cómo funciona una respuesta:
+  1. Le mandamos al modelo toda la conversación + la personalidad + las herramientas.
+  2. El modelo contesta. Puede:
+     a) Responder con texto → se lo enseñamos a la usuaria. Fin.
+     b) Pedir usar herramientas ("tool_calls") → las ejecutamos aquí,
+        le mandamos los resultados y volvemos al paso 1.
+  Ese ir y venir es el "bucle del agente".
+"""
+
+from cerebro import pensar
+from personality import instrucciones
+from tools import TOOLS_OLLAMA, ejecutar
+
+MAX_VUELTAS = 6   # máximo de idas y venidas con herramientas en una misma respuesta
 
 
-def process_input(user_input):
+class Amber:
+    def __init__(self):
+        # La personalidad y lo que sabe de ti van como primer mensaje ("system")
+        self.historial = [{"role": "system", "content": instrucciones()}]
 
-    if user_input.lower().startswith("mi preferencia "):
-        preference = user_input[15:]  # antes: [14:] -> dejaba un espacio al inicio de "key"
-        key, value = preference.split(" es ", 1)
+    def preguntar(self, texto: str) -> str:
+        self.historial.append({"role": "user", "content": texto})
 
-        set_preference(key, value)
+        for _ in range(MAX_VUELTAS):
+            mensaje = pensar(self.historial, TOOLS_OLLAMA)
+            llamadas = mensaje.get("tool_calls") or []
 
-        return "He guardado tu preferencia."
+            # Guardamos la respuesta tal cual: el modelo necesita ver después
+            # qué herramientas pidió y con qué datos.
+            self.historial.append({
+                "role": "assistant",
+                "content": mensaje.get("content", ""),
+                **({"tool_calls": llamadas} if llamadas else {}),
+            })
 
-    if user_input.lower().startswith("cuál es mi preferencia "):
-        key = user_input[len("cuál es mi preferencia "):]
+            if not llamadas:
+                return (mensaje.get("content") or "").strip() or "(sin respuesta)"
 
-        preference = get_preference(key)
+            # El modelo quiere usar herramientas: las ejecutamos y le devolvemos
+            # cada resultado como un mensaje "tool".
+            for llamada in llamadas:
+                funcion = llamada.get("function", {})
+                nombre = funcion.get("name", "")
+                resultado, error = ejecutar(nombre, funcion.get("arguments") or {})
+                self.historial.append({
+                    "role": "tool",
+                    "tool_name": nombre,
+                    "content": ("ERROR: " if error else "") + resultado,
+                })
 
-        if preference is None:
-            return "No tengo esa preferencia guardada."
-
-        return f"Tu preferencia para {key} es {preference}."
-
-    if user_input.lower().startswith("recuerda que "):
-        memory = user_input[13:]  # antes: [12:] -> dejaba un espacio al inicio del recuerdo
-
-        remember_persistent(memory)
-
-        return "Lo recordaré."
-
-    if user_input.lower() == "¿qué recuerdas?":
-        memories = recall_persistent()
-
-        if not memories:
-            return "No recuerdo nada todavía."
-
-        response = "Recuerdo:\n"
-
-        for memory in memories:
-            response += f"- {memory[1]}\n"
-
-        return response
-
-
-def generate_response(user_input):
-    return f"You said '{user_input}'"
+        return "Me he liado dando vueltas con las herramientas. ¿Me lo repites de otra forma?"

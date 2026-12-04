@@ -1,6 +1,8 @@
 import sqlite3
+from pathlib import Path
 
-DATABASE = "amber.db"
+# La base de datos vive junto al código, se ejecute Amber desde donde se ejecute
+DATABASE = Path(__file__).resolve().parent / "amber.db"
 
 def init_database():
     connection = sqlite3.connect(DATABASE)
@@ -121,3 +123,19 @@ def get_preference(key):
         return preference[0]
 
     return None
+
+
+def list_preferences():
+    connection = sqlite3.connect(DATABASE)
+
+    preferences = connection.execute(
+        """
+        SELECT key, value
+        FROM preferences
+        ORDER BY key
+        """
+    ).fetchall()
+
+    connection.close()
+
+    return preferences
